@@ -1,0 +1,13 @@
+version: "v1.0"
+tone: "consultative, concise, peer-to-peer"
+max_word_count: 130
+banned_claims:
+  - "guaranteed ROI"
+  - "100% uptime"
+  - "cheapest on the market"
+  - "risk-free"
+  - "#1 rated"
+guidelines:
+  - "Reference the prospect's specific pain point and either their company domain or industry."
+  - "Avoid hype, absolute performance promises, or unverified market-rank claims."
+  - "End with a single low-friction next step (e.g., 15-minute technical walkthrough)."
