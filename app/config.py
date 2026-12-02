@@ -20,6 +20,11 @@ class Settings(BaseSettings):
     jwt_algorithm: str = Field(default="HS256")
     jwt_expire_minutes: int = Field(default=60)
     webhook_secret: str = Field(default="dev-webhook-secret-change-in-production")
+    cors_origins: str = Field(default="http://localhost:5173,http://127.0.0.1:5173")
+
+    @property
+    def cors_origins_list(self) -> list[str]:
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
 
     llm_provider: Literal["openai", "anthropic", "ollama", "mock"] = Field(
         default="mock"

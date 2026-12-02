@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, status
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
@@ -11,6 +12,7 @@ from app.api.admin_routes import router as admin_router
 from app.api.approval_routes import router as approval_router
 from app.api.auth_routes import router as auth_router
 from app.api.lead_routes import router as lead_router
+from app.config import get_settings
 from app.database import engine
 from app.engine.drafting import DraftValidationError
 from app.engine.state_machine import InvalidStateTransitionError
@@ -31,6 +33,14 @@ app = FastAPI(
     title="AI Sales Operations Workflow Automation Agent",
     version="0.1.0",
     lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=get_settings().cors_origins_list,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 

@@ -24,6 +24,15 @@ from app.schemas import (
 router = APIRouter(tags=["admin"])
 
 
+@router.get("/admin/scoring-weights", response_model=ScoringConfigResponse)
+async def get_scoring_weights(
+    _: User = Depends(require_role("sales_manager")),
+    db: AsyncSession = Depends(get_db),
+) -> ScoringConfigResponse:
+    cfg = await get_or_create_scoring_config(db)
+    return ScoringConfigResponse.model_validate(cfg)
+
+
 @router.put("/admin/scoring-weights", response_model=ScoringConfigResponse)
 async def update_scoring_weights(
     payload: ScoringWeightsUpdateRequest,
@@ -72,6 +81,7 @@ async def update_scoring_weights(
 async def get_audit_logs(
     lead_id: UUID | None = Query(default=None),
     run_id: UUID | None = Query(default=None),
+    step_name: str | None = Query(default=None),
     status: str | None = Query(default=None),
     start_date: datetime | None = Query(default=None),
     end_date: datetime | None = Query(default=None),
@@ -85,6 +95,8 @@ async def get_audit_logs(
         filters.append(ExecutionLog.lead_id == lead_id)
     if run_id is not None:
         filters.append(ExecutionLog.run_id == run_id)
+    if step_name is not None and step_name.strip():
+        filters.append(ExecutionLog.step_name == step_name.strip())
     if status is not None:
         if status not in VALID_AUDIT_STATUSES:
             raise HTTPException(

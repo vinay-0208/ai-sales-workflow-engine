@@ -24,6 +24,7 @@ from app.engine.state_machine import InvalidStateTransitionError
 from app.models import VALID_LEAD_STATES, Lead, OutreachDraft, User
 from app.schemas import (
     CsvIngestSummary,
+    LeadDetailResponse,
     LeadIngestPayload,
     LeadIngestResult,
     LeadResponse,
@@ -206,6 +207,41 @@ async def list_leads(
     res = await db.execute(stmt)
     leads = res.scalars().all()
     return [LeadResponse.model_validate(item) for item in leads]
+
+
+@router.get("/{lead_id}", response_model=LeadDetailResponse)
+async def get_lead_detail(
+    lead_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> LeadDetailResponse:
+    """Return a single lead with score_breakdown and latest outreach_draft, scoped by RBAC."""
+    res = await db.execute(select(Lead).where(Lead.id == lead_id))
+    lead = res.scalar_one_or_none()
+    if lead is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Lead {lead_id} not found",
+        )
+
+    await check_lead_ownership(
+        lead=lead,
+        current_user=current_user,
+        db=db,
+        step_name="GET_LEAD_DETAIL_RBAC",
+        run_id=uuid4(),
+    )
+
+    d_res = await db.execute(
+        select(OutreachDraft).where(OutreachDraft.lead_id == lead.id)
+    )
+    draft = d_res.scalar_one_or_none()
+
+    base = LeadResponse.model_validate(lead)
+    return LeadDetailResponse(
+        **base.model_dump(),
+        outreach_draft=OutreachDraftResponse.model_validate(draft) if draft else None,
+    )
 
 
 @router.post("/{lead_id}/run", response_model=WorkflowRunResponse)

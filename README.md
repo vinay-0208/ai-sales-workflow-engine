@@ -41,9 +41,9 @@ Five normalized tables with UUID primary keys, server-side `TIMESTAMPTZ`, `JSONB
 | --- | --- | --- |
 | `POST /auth/login` | Public (issues HS256 JWT, 60-min TTL) | Public |
 | `POST /leads/ingest/csv`, `POST /leads/webhook` | Allowed (`X-Webhook-Secret` required for webhook) | Allowed |
-| `GET /leads`, `POST /leads/{id}/run`, `PATCH /leads/{id}/draft`, `POST /leads/{id}/reject` | Own leads only (`403` otherwise) | All leads |
+| `GET /leads`, `GET /leads/{id}`, `POST /leads/{id}/run`, `PATCH /leads/{id}/draft`, `POST /leads/{id}/reject` | Own leads only (`403` otherwise) | All leads |
 | `POST /leads/{id}/approve` | Own leads with `deal_value_usd < $25,000` (`403` otherwise) | All leads regardless of owner or deal value |
-| `PUT /admin/scoring-weights`, `GET /admin/audit-logs` | Denied (`403`) | Allowed |
+| `GET /admin/scoring-weights`, `PUT /admin/scoring-weights`, `GET /admin/audit-logs` | Denied (`403`) | Allowed |
 | `GET /reports/daily-digest` | Allowed | Allowed |
 
 ---
@@ -71,10 +71,25 @@ $env:DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/sales_o
 .venv\Scripts\alembic.exe upgrade head
 ```
 
-### 3. Run the FastAPI Server
+### 3. Seed Demo Accounts & Leads (Optional, Idempotent)
+```powershell
+$env:DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/sales_ops"
+.venv\Scripts\python.exe -m scripts.seed_demo
+```
+Seeds `rep@salesops.com` (`RepPass123!`), `manager@salesops.com` (`MgrPass123!`), and 5 sample leads (including deals `>= $25,000`, a stalled approval lead, and a `FALLBACK_USED` lead).
+
+### 4. Run the FastAPI Server
 ```powershell
 .venv\Scripts\uvicorn.exe app.main:app --reload --port 8000
 ```
+
+### 5. Run the React + TypeScript Frontend (`frontend/`)
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+Open `http://localhost:5173`. Configure `VITE_API_URL` (default `http://localhost:8000`) and `VITE_WEBHOOK_SECRET` in `frontend/.env` if overriding backend defaults. Build for production with `npm run build`.
 
 ---
 

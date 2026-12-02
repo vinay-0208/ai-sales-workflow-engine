@@ -101,6 +101,10 @@ class LeadResponse(BaseModel):
     updated_at: datetime
 
 
+class LeadDetailResponse(LeadResponse):
+    outreach_draft: "OutreachDraftResponse | None" = None
+
+
 class LeadIngestResult(BaseModel):
     lead: LeadResponse
     deduplicated: bool = False

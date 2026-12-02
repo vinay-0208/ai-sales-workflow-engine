@@ -286,6 +286,15 @@ async def test_rbac_isolation_and_admin_endpoints(
     assert logs_rep.status_code == 403
 
     # sales_manager CAN update scoring weights and query paginated audit logs
+    get_weights_rep = await client.get("/admin/scoring-weights", headers=auth_headers["sales_rep"])
+    assert get_weights_rep.status_code == 403
+
+    get_weights_mgr = await client.get(
+        "/admin/scoring-weights", headers=auth_headers["sales_manager"]
+    )
+    assert get_weights_mgr.status_code == 200
+    assert "budget_multiplier" in get_weights_mgr.json()["weights"]
+
     weights_mgr = await client.put(
         "/admin/scoring-weights",
         json={"budget_multiplier": 1.1, "headcount_multiplier": 1.0, "visits_multiplier": 1.0},
@@ -294,9 +303,23 @@ async def test_rbac_isolation_and_admin_endpoints(
     assert weights_mgr.status_code == 200
     assert weights_mgr.json()["weights"]["budget_multiplier"] == 1.1
 
-    logs_mgr = await client.get("/admin/audit-logs", headers=auth_headers["sales_manager"])
+    # Lead detail endpoint returns score_breakdown + outreach_draft scoped by RBAC
+    detail_rep2 = await client.get(f"/leads/{lead_id}", headers=auth_headers["sales_rep_2"])
+    assert detail_rep2.status_code == 403
+
+    detail_rep1 = await client.get(f"/leads/{lead_id}", headers=auth_headers["sales_rep"])
+    assert detail_rep1.status_code == 200
+    assert detail_rep1.json()["score_breakdown"] is not None
+    assert detail_rep1.json()["outreach_draft"] is not None
+    assert detail_rep1.json()["outreach_draft"]["word_count"] > 0
+
+    logs_mgr = await client.get(
+        "/admin/audit-logs?step_name=UPDATE_SCORING_WEIGHTS",
+        headers=auth_headers["sales_manager"],
+    )
     assert logs_mgr.status_code == 200
     assert logs_mgr.json()["total"] >= 1
+    assert all(item["step_name"] == "UPDATE_SCORING_WEIGHTS" for item in logs_mgr.json()["items"])
 
 
 @pytest.mark.asyncio
