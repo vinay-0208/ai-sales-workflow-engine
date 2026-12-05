@@ -135,7 +135,8 @@ async def get_audit_logs(
 
 @router.get("/reports/daily-digest", response_model=DailyDigestResponse)
 async def get_daily_digest(
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> DailyDigestResponse:
-    return await generate_daily_digest(db)
+    owner_filter = current_user.id if current_user.role == "sales_rep" else None
+    return await generate_daily_digest(db, owner_id=owner_filter)

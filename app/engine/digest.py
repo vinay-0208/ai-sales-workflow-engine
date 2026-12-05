@@ -2,10 +2,12 @@
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.rbac import get_high_value_threshold
 from app.models import Lead
 from app.schemas import DailyDigestResponse, DigestLeadItem
 
@@ -16,15 +18,17 @@ def _ensure_utc(dt: datetime) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
-def _next_action_for_lead(lead: Lead, *, is_stalled: bool) -> str:
+def _next_action_for_lead(
+    lead: Lead, *, is_stalled: bool, high_value_threshold: Decimal
+) -> str:
     deal_val = Decimal(str(lead.deal_value_usd))
     if is_stalled:
-        if deal_val >= Decimal("25000.00"):
+        if deal_val >= high_value_threshold:
             return "Escalate to sales_manager for immediate HITL approval (>4h stalled, high-value deal)"
         return "Prompt lead owner to approve or reject outreach draft (>4h stalled)"
     if lead.state == "PENDING_APPROVAL":
-        if deal_val >= Decimal("25000.00"):
-            return "Route to sales_manager approval queue (deal >= $25,000)"
+        if deal_val >= high_value_threshold:
+            return f"Route to sales_manager approval queue (deal >= ${high_value_threshold:,.0f})"
         return "Review and approve outreach draft in HITL queue"
     if lead.state in ("NEW", "ENRICHED", "SCORED", "DRAFT_READY"):
         return "Trigger POST /leads/{id}/run to advance workflow to PENDING_APPROVAL"
@@ -94,16 +98,22 @@ def _render_markdown(
 async def generate_daily_digest(
     db: AsyncSession,
     *,
+    owner_id: UUID | None = None,
     now: datetime | None = None,
 ) -> DailyDigestResponse:
     current_time = now or datetime.now(timezone.utc)
     stalled_cutoff = current_time - timedelta(hours=4)
+    high_value_threshold = await get_high_value_threshold(db)
 
-    res = await db.execute(
+    stmt = (
         select(Lead)
         .where(Lead.state.notin_(("EXECUTED", "REJECTED")))
         .order_by(Lead.total_score.desc().nullslast(), Lead.deal_value_usd.desc())
     )
+    if owner_id is not None:
+        stmt = stmt.where(Lead.owner_id == owner_id)
+
+    res = await db.execute(stmt)
     active_leads = list(res.scalars().all())
 
     high_priority: list[DigestLeadItem] = []
@@ -115,17 +125,31 @@ async def generate_daily_digest(
         is_stalled = lead.state == "PENDING_APPROVAL" and updated_utc < stalled_cutoff
         is_high = (
             (lead.total_score is not None and lead.total_score >= 75.0)
-            or Decimal(str(lead.deal_value_usd)) >= Decimal("25000.00")
+            or Decimal(str(lead.deal_value_usd)) >= high_value_threshold
         )
         is_low = lead.total_score is not None and lead.total_score < 50.0
 
         if is_high:
             high_priority.append(
-                _to_digest_item(lead, next_action=_next_action_for_lead(lead, is_stalled=is_stalled))
+                _to_digest_item(
+                    lead,
+                    next_action=_next_action_for_lead(
+                        lead,
+                        is_stalled=is_stalled,
+                        high_value_threshold=high_value_threshold,
+                    ),
+                )
             )
         if is_stalled:
             stalled.append(
-                _to_digest_item(lead, next_action=_next_action_for_lead(lead, is_stalled=True))
+                _to_digest_item(
+                    lead,
+                    next_action=_next_action_for_lead(
+                        lead,
+                        is_stalled=True,
+                        high_value_threshold=high_value_threshold,
+                    ),
+                )
             )
         if is_low and not is_high:
             low_intent.append(

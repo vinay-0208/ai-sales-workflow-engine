@@ -102,6 +102,17 @@ def _validate_transition_guards(
                     current_state=lead.state,
                     target_state=target_state,
                 )
+        domain = (lead.company_domain or "").strip().lower()
+        industry = (lead.industry or "").strip().lower()
+        if (domain or industry) and not (
+            (domain and domain in combined_text)
+            or (industry and industry in combined_text)
+        ):
+            raise InvalidStateTransitionError(
+                "Guard failed for SCORED -> DRAFT_READY: draft must reference company_domain or industry",
+                current_state=lead.state,
+                target_state=target_state,
+            )
 
     elif target_state == "PENDING_APPROVAL":
         if draft is None or not draft.playbook_version:

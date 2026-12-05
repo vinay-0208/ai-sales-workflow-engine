@@ -12,8 +12,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.engine.state_machine import transition_lead
-from app.models import Lead
+from app.models import Lead, User
 from app.schemas import LeadIngestPayload
+
+
+class IngestOwnershipError(Exception):
+    """Raised when a sales_rep attempts to assign or mutate another owner's lead."""
+
+
+class InvalidOwnerError(Exception):
+    """Raised when payload.owner_id does not reference an existing user."""
 
 
 @lru_cache
@@ -62,6 +70,8 @@ async def ingest_lead(
     *,
     payload: LeadIngestPayload,
     default_owner_id: UUID,
+    actor_role: str = "sales_manager",
+    commit: bool = True,
 ) -> tuple[Lead, bool]:
     """Validate and insert a lead, or deduplicate on email if already present."""
     normalized_email = str(payload.email).strip().lower()
@@ -71,6 +81,10 @@ async def ingest_lead(
     existing = existing_res.scalar_one_or_none()
 
     if existing is not None:
+        if actor_role == "sales_rep" and existing.owner_id != default_owner_id:
+            raise IngestOwnershipError(
+                "Access denied: sales_rep cannot mutate another owner's lead via deduplication"
+            )
         increment = payload.pricing_page_visits if payload.pricing_page_visits > 0 else 1
         existing.pricing_page_visits = (existing.pricing_page_visits or 0) + increment
         if payload.inquiry_notes and payload.inquiry_notes.strip():
@@ -80,12 +94,27 @@ async def ingest_lead(
                 f"{existing.inquiry_notes}{sep}[{ts}] {payload.inquiry_notes.strip()}"
             )
         existing.updated_at = datetime.now(timezone.utc)
-        await db.commit()
-        await db.refresh(existing)
+        await db.flush()
+        if commit:
+            await db.commit()
+            await db.refresh(existing)
         return existing, True
 
+    target_owner_id = default_owner_id
+    if payload.owner_id is not None and payload.owner_id != default_owner_id:
+        if actor_role != "sales_manager":
+            raise IngestOwnershipError(
+                "Access denied: sales_rep cannot assign leads to another owner"
+            )
+        owner_exists = (
+            await db.execute(select(User.id).where(User.id == payload.owner_id))
+        ).scalar_one_or_none()
+        if owner_exists is None:
+            raise InvalidOwnerError(f"owner_id '{payload.owner_id}' does not exist")
+        target_owner_id = payload.owner_id
+
     lead = Lead(
-        owner_id=payload.owner_id or default_owner_id,
+        owner_id=target_owner_id,
         email=normalized_email,
         full_name=payload.full_name.strip(),
         company_domain=payload.company_domain.strip().lower(),
@@ -97,8 +126,10 @@ async def ingest_lead(
         crm_synced=False,
     )
     db.add(lead)
-    await db.commit()
-    await db.refresh(lead)
+    await db.flush()
+    if commit:
+        await db.commit()
+        await db.refresh(lead)
     return lead, False
 
 

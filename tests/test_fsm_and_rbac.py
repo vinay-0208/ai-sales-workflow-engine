@@ -535,3 +535,74 @@ async def test_status_codes_for_invalid_params_and_terminal_states(
         headers=auth_headers["sales_rep"],
     )
     assert reedit.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_ingestion_rbac_and_daily_digest_isolation(
+    client: AsyncClient,
+    seeded_users: dict[str, User],
+    auth_headers: dict[str, dict[str, str]],
+) -> None:
+    """Proves sales_rep cannot assign arbitrary owner_id, mutate another rep's lead via
+    deduplication, or view another rep's leads in GET /reports/daily-digest."""
+    rep2 = seeded_users["sales_rep_2"]
+
+    # sales_rep_1 cannot assign a new lead to sales_rep_2
+    assign_resp = await client.post(
+        "/leads/webhook",
+        json={
+            "email": "crossassign@acmecorp.com",
+            "full_name": "Cross Assign",
+            "company_domain": "acmecorp.com",
+            "budget_tier": "mid_market",
+            "pricing_page_visits": 2,
+            "inquiry_notes": "Pricing inquiry",
+            "deal_value_usd": "15000.00",
+            "owner_id": str(rep2.id),
+        },
+        headers=auth_headers["sales_rep"],
+    )
+    assert assign_resp.status_code == 403
+
+    # sales_rep_1 creates their own high-value lead
+    own_resp = await client.post(
+        "/leads/webhook",
+        json={
+            "email": "private-rep1@acmecorp.com",
+            "full_name": "Rep1 Private Lead",
+            "company_domain": "acmecorp.com",
+            "budget_tier": "enterprise",
+            "pricing_page_visits": 5,
+            "inquiry_notes": "Urgent Q4 enterprise demo",
+            "deal_value_usd": "50000.00",
+        },
+        headers=auth_headers["sales_rep"],
+    )
+    assert own_resp.status_code == 201
+
+    # sales_rep_2 cannot mutate rep1's lead via webhook deduplication
+    dup_attack = await client.post(
+        "/leads/webhook",
+        json={
+            "email": "private-rep1@acmecorp.com",
+            "full_name": "Rep1 Private Lead",
+            "company_domain": "acmecorp.com",
+            "budget_tier": "enterprise",
+            "pricing_page_visits": 10,
+            "inquiry_notes": "Injected note",
+            "deal_value_usd": "50000.00",
+        },
+        headers=auth_headers["sales_rep_2"],
+    )
+    assert dup_attack.status_code == 403
+
+    # sales_rep_2's daily digest must not leak sales_rep_1's leads
+    rep2_digest = await client.get("/reports/daily-digest", headers=auth_headers["sales_rep_2"])
+    assert rep2_digest.status_code == 200
+    assert rep2_digest.json()["high_priority_high_value"] == []
+
+    # sales_manager's daily digest includes all active leads
+    mgr_digest = await client.get("/reports/daily-digest", headers=auth_headers["sales_manager"])
+    assert mgr_digest.status_code == 200
+    emails = {item["email"] for item in mgr_digest.json()["high_priority_high_value"]}
+    assert "private-rep1@acmecorp.com" in emails

@@ -185,11 +185,7 @@ export function AddInboundLeadModal({ open, onClose, onIngested }: ModalBaseProp
   const [visits, setVisits] = useState("4");
   const [dealValue, setDealValue] = useState("35000");
   const [notes, setNotes] = useState("");
-  const [webhookSecret, setWebhookSecret] = useState(
-    (import.meta.env.VITE_WEBHOOK_SECRET as string | undefined) ||
-      "dev-webhook-secret-change-in-production"
-  );
-  const [showSecret, setShowSecret] = useState(false);
+  const [webhookSecret, setWebhookSecret] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -206,6 +202,10 @@ export function AddInboundLeadModal({ open, onClose, onIngested }: ModalBaseProp
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (!webhookSecret.trim()) {
+      setError("X-Webhook-Secret header is required to authenticate inbound webhooks.");
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
@@ -219,7 +219,7 @@ export function AddInboundLeadModal({ open, onClose, onIngested }: ModalBaseProp
           inquiry_notes: notes.trim(),
           deal_value_usd: dealValue.trim() || "0.00",
         },
-        webhookSecret
+        webhookSecret.trim()
       );
       notify(
         "success",
@@ -379,23 +379,19 @@ export function AddInboundLeadModal({ open, onClose, onIngested }: ModalBaseProp
         </div>
 
         <div>
-          <button
-            type="button"
-            onClick={() => setShowSecret((prev) => !prev)}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-blue-700"
-          >
-            <KeyRound aria-hidden="true" className="h-3.5 w-3.5" />
-            {showSecret ? "Hide X-Webhook-Secret" : "Configure X-Webhook-Secret header"}
-          </button>
-          {showSecret && (
-            <input
-              aria-label="X-Webhook-Secret header value"
-              type="text"
-              value={webhookSecret}
-              onChange={(e) => setWebhookSecret(e.target.value)}
-              className="mt-1.5 w-full rounded-md border border-slate-300 px-3 py-1.5 font-mono text-xs focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
-            />
-          )}
+          <label htmlFor="webhook-secret-input" className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+            <KeyRound aria-hidden="true" className="h-3.5 w-3.5 text-slate-500" />
+            X-Webhook-Secret *
+          </label>
+          <input
+            id="webhook-secret-input"
+            type="password"
+            required
+            placeholder="Enter X-Webhook-Secret from .env"
+            value={webhookSecret}
+            onChange={(e) => setWebhookSecret(e.target.value)}
+            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 font-mono text-xs focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+          />
         </div>
 
         {error && (

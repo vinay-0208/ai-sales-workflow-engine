@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import yaml
 
 from app.audit import write_execution_log
+from app.auth.rbac import get_high_value_threshold
 from app.config import get_settings
 from app.engine.state_machine import transition_lead
 from app.llm.client import LLMClient, LLMClientError, get_llm_client
@@ -351,6 +352,7 @@ async def queue_lead_for_approval(
     """Transition DRAFT_READY -> PENDING_APPROVAL and halt unconditionally."""
     start = time.perf_counter()
     playbook = load_playbook()
+    threshold = await get_high_value_threshold(db)
     latency_ms = int((time.perf_counter() - start) * 1000)
     return await transition_lead(
         db,
@@ -361,7 +363,7 @@ async def queue_lead_for_approval(
         tool_input={"draft_id": str(draft.id), "playbook_version": draft.playbook_version},
         tool_output={
             "queued": True,
-            "requires_manager_approval": Decimal(str(lead.deal_value_usd)) >= Decimal("25000.00"),
+            "requires_manager_approval": Decimal(str(lead.deal_value_usd)) >= threshold,
         },
         latency_ms=latency_ms,
         audit_status="SUCCESS",

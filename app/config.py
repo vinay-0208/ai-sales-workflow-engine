@@ -2,7 +2,7 @@ from decimal import Decimal
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,6 +13,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    app_env: Literal["development", "test", "production"] = Field(default="development")
     database_url: str = Field(
         default="postgresql+asyncpg://postgres:postgres@localhost:5432/sales_ops"
     )
@@ -21,6 +22,27 @@ class Settings(BaseSettings):
     jwt_expire_minutes: int = Field(default=60)
     webhook_secret: str = Field(default="dev-webhook-secret-change-in-production")
     cors_origins: str = Field(default="http://localhost:5173,http://127.0.0.1:5173")
+
+    @model_validator(mode="after")
+    def validate_production_secrets(self) -> "Settings":
+        if self.app_env == "production":
+            if (
+                not self.jwt_secret
+                or self.jwt_secret.startswith("dev-secret")
+                or len(self.jwt_secret) < 32
+            ):
+                raise ValueError(
+                    "APP_ENV=production requires a strong JWT_SECRET (>= 32 chars)"
+                )
+            if (
+                not self.webhook_secret
+                or self.webhook_secret.startswith("dev-webhook")
+                or len(self.webhook_secret) < 16
+            ):
+                raise ValueError(
+                    "APP_ENV=production requires a strong WEBHOOK_SECRET (>= 16 chars)"
+                )
+        return self
 
     @property
     def cors_origins_list(self) -> list[str]:

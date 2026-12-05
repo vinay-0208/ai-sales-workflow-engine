@@ -21,10 +21,6 @@ const API_BASE_URL =
   (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/+$/, "") ||
   "http://localhost:8000";
 
-const DEFAULT_WEBHOOK_SECRET =
-  (import.meta.env.VITE_WEBHOOK_SECRET as string | undefined) ||
-  "dev-webhook-secret-change-in-production";
-
 export class ApiError extends Error {
   status: number;
   detail: string;
@@ -163,12 +159,12 @@ export const api = {
 
   ingestWebhook(
     payload: LeadIngestPayload,
-    webhookSecret?: string
+    webhookSecret: string
   ): Promise<LeadIngestResult> {
     return request<LeadIngestResult>("/leads/webhook", {
       method: "POST",
       headers: {
-        "X-Webhook-Secret": webhookSecret ?? DEFAULT_WEBHOOK_SECRET,
+        "X-Webhook-Secret": webhookSecret,
       },
       body: JSON.stringify(payload),
       // Keep user logged in if an invalid webhook secret triggers 401

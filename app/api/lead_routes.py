@@ -18,7 +18,12 @@ from app.auth.rbac import check_lead_ownership, get_current_user
 from app.config import get_settings
 from app.database import get_db
 from app.engine.drafting import generate_draft_for_lead, queue_lead_for_approval
-from app.engine.enrichment import enrich_lead, ingest_lead
+from app.engine.enrichment import (
+    IngestOwnershipError,
+    InvalidOwnerError,
+    enrich_lead,
+    ingest_lead,
+)
 from app.engine.scoring import score_lead
 from app.engine.state_machine import InvalidStateTransitionError
 from app.models import VALID_LEAD_STATES, Lead, OutreachDraft, User
@@ -45,6 +50,7 @@ EXPECTED_CSV_COLUMNS = {
 }
 
 CSV_FORMULA_PREFIX_RE = re.compile(r"^[\s\t\r]*[=+\-@]+")
+MAX_CSV_BYTES = 5 * 1024 * 1024  # 5 MB upload cap
 
 
 def sanitize_csv_string(value: str) -> str:
@@ -61,7 +67,12 @@ async def ingest_leads_csv(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> CsvIngestSummary:
-    raw_bytes = await file.read()
+    raw_bytes = await file.read(MAX_CSV_BYTES + 1)
+    if len(raw_bytes) > MAX_CSV_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="CSV file exceeds maximum allowed size of 5 MB",
+        )
     try:
         text = raw_bytes.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
@@ -86,7 +97,7 @@ async def ingest_leads_csv(
     created_count = 0
     deduplicated_count = 0
     failed_rows: list[dict] = []
-    results: list[LeadIngestResult] = []
+    staged_leads: list[tuple[Lead, bool]] = []
 
     for row_num, raw_row in enumerate(reader, start=2):
         cleaned = {k.strip(): (v.strip() if isinstance(v, str) else v) for k, v in raw_row.items() if k}
@@ -100,19 +111,27 @@ async def ingest_leads_csv(
                 inquiry_notes=sanitize_csv_string(cleaned.get("inquiry_notes") or ""),
                 deal_value_usd=Decimal(cleaned.get("deal_value_usd") or "0.00"),
             )
-        except (ValidationError, ValueError, KeyError, InvalidOperation) as exc:
+            lead, deduplicated = await ingest_lead(
+                db,
+                payload=payload,
+                default_owner_id=current_user.id,
+                actor_role=current_user.role,
+                commit=False,
+            )
+        except (ValidationError, ValueError, KeyError, InvalidOperation, IngestOwnershipError) as exc:
             failed_rows.append({"row": row_num, "error": str(exc)})
             continue
 
-        lead, deduplicated = await ingest_lead(
-            db,
-            payload=payload,
-            default_owner_id=current_user.id,
-        )
         if deduplicated:
             deduplicated_count += 1
         else:
             created_count += 1
+        staged_leads.append((lead, deduplicated))
+
+    await db.commit()
+    results: list[LeadIngestResult] = []
+    for lead, deduplicated in staged_leads:
+        await db.refresh(lead)
         results.append(
             LeadIngestResult(
                 lead=LeadResponse.model_validate(lead),
@@ -153,11 +172,35 @@ async def ingest_lead_webhook(
             detail="Missing or invalid X-Webhook-Secret header",
         )
 
-    lead, deduplicated = await ingest_lead(
-        db,
-        payload=payload,
-        default_owner_id=current_user.id,
-    )
+    try:
+        lead, deduplicated = await ingest_lead(
+            db,
+            payload=payload,
+            default_owner_id=current_user.id,
+            actor_role=current_user.role,
+        )
+    except IngestOwnershipError as exc:
+        await write_execution_log(
+            db,
+            run_id=uuid4(),
+            lead_id=None,
+            actor_id=current_user.id,
+            step_name="WEBHOOK_INGEST_RBAC",
+            tool_input={"email": str(payload.email), "owner_id": str(payload.owner_id) if payload.owner_id else None},
+            tool_output={"allowed": False, "reason": str(exc)},
+            status="BLOCKED_RBAC",
+            commit=True,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+    except InvalidOwnerError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+
     body = LeadIngestResult(
         lead=LeadResponse.model_validate(lead),
         deduplicated=deduplicated,

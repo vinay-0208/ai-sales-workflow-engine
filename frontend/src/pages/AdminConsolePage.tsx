@@ -125,15 +125,32 @@ export function AdminConsolePage() {
 
   const handleSaveWeights = async (e: FormEvent) => {
     e.preventDefault();
+    const parsedBudget = Number.parseFloat(budgetMult);
+    const parsedHeadcount = Number.parseFloat(headcountMult);
+    const parsedVisits = Number.parseFloat(visitsMult);
+    const parsedConfidence = Number.parseFloat(confidenceThreshold);
+    const parsedHighValue = Number.parseFloat(highValueThreshold);
+
+    if (
+      ![parsedBudget, parsedHeadcount, parsedVisits, parsedConfidence, parsedHighValue].every(
+        (v) => Number.isFinite(v)
+      )
+    ) {
+      const msg = "All scoring weight and threshold fields must be valid numbers.";
+      setError(msg);
+      notify("error", "Invalid numeric input", msg);
+      return;
+    }
+
     setSavingWeights(true);
     setError(null);
     try {
       const updated = await api.updateScoringWeights({
-        budget_multiplier: Number.parseFloat(budgetMult),
-        headcount_multiplier: Number.parseFloat(headcountMult),
-        visits_multiplier: Number.parseFloat(visitsMult),
-        confidence_threshold: Number.parseFloat(confidenceThreshold),
-        high_value_deal_usd: Number.parseFloat(highValueThreshold),
+        budget_multiplier: parsedBudget,
+        headcount_multiplier: parsedHeadcount,
+        visits_multiplier: parsedVisits,
+        confidence_threshold: parsedConfidence,
+        high_value_deal_usd: parsedHighValue,
       });
       setConfig(updated);
       notify(

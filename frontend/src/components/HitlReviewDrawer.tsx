@@ -30,6 +30,7 @@ const HIGH_VALUE_THRESHOLD = 25000;
 
 interface HitlReviewDrawerProps {
   leadId: string | null;
+  highValueThreshold?: number;
   onClose: () => void;
   onLeadMutated: () => void;
 }
@@ -41,6 +42,7 @@ function countWords(text: string): number {
 
 export function HitlReviewDrawer({
   leadId,
+  highValueThreshold = HIGH_VALUE_THRESHOLD,
   onClose,
   onLeadMutated,
 }: HitlReviewDrawerProps) {
@@ -207,7 +209,7 @@ export function HitlReviewDrawer({
   };
 
   const dealVal = detail ? parseDealValue(detail.deal_value_usd) : 0;
-  const requiresManager = dealVal >= HIGH_VALUE_THRESHOLD;
+  const requiresManager = dealVal >= highValueThreshold;
   const liveWordCount = countWords(body);
   const overWordCap = liveWordCount > MAX_DRAFT_WORDS;
   const wordPct = Math.min(100, Math.round((liveWordCount / MAX_DRAFT_WORDS) * 100));
@@ -551,7 +553,8 @@ export function HitlReviewDrawer({
                 className="h-4 w-4 shrink-0 text-amber-600"
               />
               <span>
-                <strong>Manager Approval Required:</strong> Deals ≥ $25,000 require{" "}
+                <strong>Manager Approval Required:</strong> Deals ≥{" "}
+                {formatCurrency(highValueThreshold)} require{" "}
                 <code className="font-mono font-semibold">sales_manager</code> sign-off.
               </span>
             </div>

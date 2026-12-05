@@ -23,6 +23,7 @@ import {
   parseDealValue,
 } from "../components/StateBadge";
 import { useToast } from "../context/ToastContext";
+import { useAuth } from "../context/AuthContext";
 import { FSM_STATES, type Lead, type LeadState } from "../types/api";
 
 type StateFilter = "ALL" | LeadState;
@@ -40,9 +41,11 @@ const TAB_LABELS: Record<StateFilter, string> = {
 };
 
 export function PipelinePage() {
+  const { isManager } = useAuth();
   const { notify } = useToast();
 
   const [leads, setLeads] = useState<Lead[]>([]);
+  const [highValueThreshold, setHighValueThreshold] = useState<number>(25000);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -71,6 +74,17 @@ export function PipelinePage() {
     void fetchLeads();
   }, [fetchLeads]);
 
+  useEffect(() => {
+    if (!isManager) return;
+    void api
+      .getScoringWeights()
+      .then((cfg) => {
+        const parsed = parseDealValue(cfg.high_value_deal_usd);
+        if (parsed > 0) setHighValueThreshold(parsed);
+      })
+      .catch(() => {});
+  }, [isManager]);
+
   const countsByState = useMemo(() => {
     const counts: Record<string, number> = { ALL: leads.length };
     for (const s of FSM_STATES) counts[s] = 0;
@@ -84,9 +98,11 @@ export function PipelinePage() {
     const total = leads.length;
     const pending = leads.filter((l) => l.state === "PENDING_APPROVAL").length;
     const executed = leads.filter((l) => l.state === "EXECUTED").length;
-    const highValue = leads.filter((l) => parseDealValue(l.deal_value_usd) >= 25000).length;
+    const highValue = leads.filter(
+      (l) => parseDealValue(l.deal_value_usd) >= highValueThreshold
+    ).length;
     return { total, pending, executed, highValue };
-  }, [leads]);
+  }, [leads, highValueThreshold]);
 
   const filteredLeads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -217,7 +233,7 @@ export function PipelinePage() {
         <div className="card-elevated rounded-xl p-4 transition-colors hover:border-slate-300">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              High-Value ≥ $25k
+              High-Value ≥ {formatCurrency(highValueThreshold)}
             </span>
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-violet-50 text-violet-600">
               <DollarSign aria-hidden="true" className="h-4 w-4" />
@@ -329,7 +345,7 @@ export function PipelinePage() {
               <tbody className="divide-y divide-slate-100">
                 {filteredLeads.map((lead) => {
                   const dealVal = parseDealValue(lead.deal_value_usd);
-                  const isHighValue = dealVal >= 25000;
+                  const isHighValue = dealVal >= highValueThreshold;
                   const canRun = ["NEW", "ENRICHED", "SCORED", "DRAFT_READY"].includes(
                     lead.state
                   );
@@ -470,6 +486,7 @@ export function PipelinePage() {
       {/* Drawers & Modals */}
       <HitlReviewDrawer
         leadId={selectedLeadId}
+        highValueThreshold={highValueThreshold}
         onClose={() => setSelectedLeadId(null)}
         onLeadMutated={() => void fetchLeads()}
       />

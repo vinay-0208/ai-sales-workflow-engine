@@ -82,7 +82,12 @@ def compute_cost_usd(
 
 def wrap_untrusted_inquiry(text: str) -> str:
     """Wrap untrusted inbound inquiry text in <lead_inquiry> delimiters to isolate prompt injection."""
-    safe_text = (text or "No notes provided.").replace("</lead_inquiry>", "[/lead_inquiry]")
+    safe_text = re.sub(
+        r"</lead_inquiry>",
+        "[/lead_inquiry]",
+        text or "No notes provided.",
+        flags=re.IGNORECASE,
+    )
     return f"<lead_inquiry>\n{safe_text}\n</lead_inquiry>"
 
 
